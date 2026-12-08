@@ -143,5 +143,39 @@
                 (ecrire-dest arg2 (truncate (valeur arg2) (valeur arg1)))))
       (INCR (ecrire-dest arg1 (+ (valeur arg1) 1)))
       (DECR (ecrire-dest arg1 (- (valeur arg1) 1)))
+      ;; --- étape 4 : la pile et la mémoire ---
+      (PUSH  (empiler (valeur arg1)))
+      (POP   (ecrire-dest arg1 (depiler)))
+      (LOAD  (ecrire-dest arg2 (lire-mem (adresse arg1))))   ; (LOAD adr reg)
+      (STORE (ecrire-mem (adresse arg2) (valeur arg1)))      ; (STORE reg adr)
       (NOP  nil)
       (t    (error "Instruction inconnue : ~a" instr)))))
+
+;;;; =====================================================================
+;;;;  ÉTAPE 4 : la pile
+;;;;  La pile MONTE (de 1000 vers 4999).
+;;;;  SP pointe sur la DERNIÈRE valeur empilée (999 = pile vide).
+;;;;
+;;;;     PUSH : SP monte d'une case, PUIS on écrit dans la case SP
+;;;;     POP  : on lit la case SP, PUIS SP descend d'une case
+;;;;
+;;;;  Instructions ajoutées dans executer-instruction :
+;;;;     (PUSH src)        empile la valeur de src
+;;;;     (POP dest)        dépile dans dest
+;;;;     (LOAD adr reg)    reg <- la case mémoire adr      ex. (LOAD (:FP -1) R0)
+;;;;     (STORE reg adr)   la case mémoire adr <- reg      ex. (STORE R0 (:FP 4))
+;;;; =====================================================================
+
+(defun empiler (v)
+  (let ((nouveau-sp (+ (lire-reg 'SP) 1)))
+    (when (> nouveau-sp +fin-pile+)
+      (error "Débordement de pile (trop de PUSH ou récursion infinie)"))
+    (ecrire-reg 'SP nouveau-sp)
+    (ecrire-mem nouveau-sp v)))
+
+(defun depiler ()
+  (let ((sp (lire-reg 'SP)))
+    (when (< sp +debut-pile+)
+      (error "Pile vide : POP impossible"))
+    (ecrire-reg 'SP (- sp 1))
+    (lire-mem sp)))
