@@ -179,3 +179,34 @@
       (error "Pile vide : POP impossible"))
     (ecrire-reg 'SP (- sp 1))
     (lire-mem sp)))
+
+    =========
+;;;;  ÉTAPES 5 et 6 : les sauts et la boucle d'exécution
+;;;; =====================================================================
+ 
+(defun comparer (a b)
+  (ecrire-reg 'DPP (if (< a b) 1 0))
+  (ecrire-reg 'DE  (if (= a b) 1 0))
+  (ecrire-reg 'DPG (if (> a b) 1 0)))
+ 
+(defun drapeau (nom)
+  (= (lire-reg nom) 1))
+ 
+(defun sauter (cible)
+  (ecrire-reg 'PC (if (integerp cible) cible (valeur cible))))
+ 
+(defun executer (debut &optional (max-instructions 10000000))
+  (ecrire-reg 'PC debut)
+  (loop repeat max-instructions
+        do (let ((pc (lire-reg 'PC)))
+             (unless (<= +debut-code+ pc (1- +taille-memoire+))
+               (error "PC hors de la zone de code : ~a" pc))
+             (let ((instr (lire-mem pc)))
+               (unless (consp instr)
+                 (error "Pas d'instruction à l'adresse ~a" pc))
+               (when (eq (first instr) 'HALT)
+                 (return-from executer (lire-reg 'R0)))
+               (ecrire-reg 'PC (1+ pc))
+               (executer-instruction instr))))
+  (error "Trop d'instructions exécutées : boucle infinie ?"))
+ 
