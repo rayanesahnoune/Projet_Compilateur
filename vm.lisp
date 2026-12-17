@@ -58,6 +58,7 @@
 ;;; ---------------------------------------------------------------------
 (defun initialiser-vm ()
   (fill *memoire* 0)
+  (clrhash *globales*)
   (dolist (r *noms-registres*) (ecrire-reg r 0))
   (ecrire-reg 'BP +debut-pile+)        ; base de la pile
   (ecrire-reg 'SP (1- +debut-pile+))   ; pile vide : SP juste sous la 1re case
@@ -93,6 +94,14 @@
 ;;;;    500               500                   la case mémoire 500
 ;;;; =====================================================================
 
+(defvar *globales* (make-hash-table))
+
+(defun globale-p (op) (and (consp op) (eq (car op) :GLOBAL)))
+
+(defun lire-globale (nom)
+  (multiple-value-bind (v trouvee) (gethash nom *globales*)
+    (if trouvee v (error "Variable inconnue : ~a" nom))))
+
 (defun constante-p (op) (and (consp op) (eq (car op) :CONST)))
 
 ;;; Adresse mémoire désignée par un opérande (pour LOAD, STORE...)
@@ -108,12 +117,14 @@
 (defun valeur (op)
   (cond ((constante-p op) (second op))      ; (:CONST 5)  -> 5
         ((registre-p op)  (lire-reg op))    ; R0          -> contenu de R0
+        ((globale-p op)   (lire-globale (second op)))
         (t (lire-mem (adresse op)))))       ; (:FP -1)... -> contenu de la case
 
 ;;; ÉCRIRE dans un opérande destination
 (defun ecrire-dest (op v)
   (cond ((constante-p op) (error "On ne peut pas écrire dans une constante : ~a" op))
         ((registre-p op)  (ecrire-reg op v))
+        ((globale-p op)   (setf (gethash (second op) *globales*) v))
         (t (ecrire-mem (adresse op) v))))
 
 ;;;; =====================================================================
@@ -148,6 +159,18 @@
       (POP   (ecrire-dest arg1 (depiler)))
       (LOAD  (ecrire-dest arg2 (lire-mem (adresse arg1))))   ; (LOAD adr reg)
       (STORE (ecrire-mem (adresse arg2) (valeur arg1)))      ; (STORE reg adr)
+      (CMP  (comparer (valeur arg1) (valeur arg2)))
+      (JMP  (sauter arg1))
+      (JEQ  (when (drapeau 'DE) (sauter arg1)))
+      (JNE  (unless (drapeau 'DE) (sauter arg1)))
+      (JL   (when (drapeau 'DPP) (sauter arg1)))
+      (JG   (when (drapeau 'DPG) (sauter arg1)))
+      (JLE  (unless (drapeau 'DPG) (sauter arg1)))
+      (JGE  (unless (drapeau 'DPP) (sauter arg1)))
+      (JSR  (empiler (lire-reg 'PC))
+            (sauter arg1))
+      (RTN  (ecrire-reg 'PC (depiler)))
+      (PRIM (executer-primitive arg1 arg2))
       (NOP  nil)
       (t    (error "Instruction inconnue : ~a" instr)))))
 
@@ -180,21 +203,25 @@
     (ecrire-reg 'SP (- sp 1))
     (lire-mem sp)))
 
-    =========
+;;;; =====================================================================
 ;;;;  ÉTAPES 5 et 6 : les sauts et la boucle d'exécution
 ;;;; =====================================================================
- 
+
 (defun comparer (a b)
-  (ecrire-reg 'DPP (if (< a b) 1 0))
-  (ecrire-reg 'DE  (if (= a b) 1 0))
-  (ecrire-reg 'DPG (if (> a b) 1 0)))
- 
+  (if (and (realp a) (realp b))
+      (progn (ecrire-reg 'DPP (if (< a b) 1 0))
+             (ecrire-reg 'DE  (if (= a b) 1 0))
+             (ecrire-reg 'DPG (if (> a b) 1 0)))
+      (progn (ecrire-reg 'DPP 0)
+             (ecrire-reg 'DE  (if (eql a b) 1 0))
+             (ecrire-reg 'DPG 0))))
+
 (defun drapeau (nom)
   (= (lire-reg nom) 1))
- 
+
 (defun sauter (cible)
   (ecrire-reg 'PC (if (integerp cible) cible (valeur cible))))
- 
+
 (defun executer (debut &optional (max-instructions 10000000))
   (ecrire-reg 'PC debut)
   (loop repeat max-instructions
@@ -209,4 +236,30 @@
                (ecrire-reg 'PC (1+ pc))
                (executer-instruction instr))))
   (error "Trop d'instructions exécutées : boucle infinie ?"))
- 
+
+;;;; =====================================================================
+;;;;  ÉTAPE 7 : les primitives
+;;;;  (PRIM f n) : dépile n arguments, appelle la fonction Lisp f,
+;;;;               met le résultat dans R0
+;;;; =====================================================================
+
+(defun executer-primitive (f n)
+  (let ((args nil))
+    (dotimes (i n) (push (depiler) args))
+    (ecrire-reg 'R0 (apply (symbol-function f) args))))
+
+;;; Les boîtes : une variable capturée par une fermeture vit dans une boîte
+(defun %boite (v) (list v))
+(defun %boite-valeur (b) (car b))
+(defun %boite-modifier (b v) (setf (car b) v))
+
+;;; Une fermeture : (:FERMETURE adresse-du-code boite1 boite2 ...)
+(defun %creer-fermeture (code &rest boites) (list* :fermeture code boites))
+(defun %fermeture-code (f) (second f))
+(defun %fermeture-boite (f i) (nth (+ i 2) f))
+(defun %fermeture-valeur (f i) (car (%fermeture-boite f i)))
+(defun %fermeture-modifier (f i v) (setf (car (%fermeture-boite f i)) v))
+
+(defun %modifier-car (c v) (setf (car c) v))
+(defun %modifier-cdr (c v) (setf (cdr c) v))
+(defun %modifier-gethash (k h v) (setf (gethash k h) v))
